@@ -14,6 +14,7 @@ const { loadConfig } = require("../src/config");
 const { createApp } = require("../src/server");
 const { blockedHost } = require("../src/agent-browser/sessions");
 const { totpCode } = require("../src/agent-browser/totp");
+const SEED = { secret: "JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP", digits: 6, period: 30, algorithm: "SHA1" };
 
 const BRIDGE_TOKEN = "bridge-token-0123456789abcdef";
 const PASSWORD = "Sup3r-Secret-Pa55";
@@ -37,6 +38,10 @@ const PAGES = {
       <label for="p">Password</label><input id="p" name="password" type="password" autocomplete="current-password">
       <button type="submit">Sign in</button>
     </form></body></html>`,
+  "/mfa-login": `<html><head><title>Sign in</title></head><body>
+    <form method="post" action="/mfa-session"><input name="email" type="email"><input name="password" type="password"><button type="submit">Sign in</button></form></body></html>`,
+  "/verify": `<html><head><title>Verify</title></head><body><h1>Two-factor authentication</h1>
+    <form method="post" action="/verify"><input name="otp" autocomplete="one-time-code" inputmode="numeric" maxlength="6"><button type="submit">Verify</button></form></body></html>`,
   "/step1": `<html><head><title>Step 1</title></head><body>
     <form method="get" action="/step2"><input name="login" autocomplete="username"><button type="submit">Next</button></form></body></html>`,
   "/step2": `<html><head><title>Step 2</title></head><body>
@@ -47,6 +52,24 @@ function site() {
   const posts = [];
   const server = http.createServer((req, res) => {
     const url = new URL(req.url, "http://x");
+    if (req.method === "POST" && (url.pathname === "/mfa-session" || url.pathname === "/verify")) {
+      let body = "";
+      req.on("data", (c) => { body += c; });
+      req.on("end", () => {
+        const form = new URLSearchParams(body);
+        posts.push(Object.fromEntries(form));
+        if (url.pathname === "/mfa-session") {
+          const ok = form.get("password") === PASSWORD;
+          res.writeHead(302, { location: ok ? "/verify" : "/mfa-login" });
+          return res.end();
+        }
+        const code = form.get("otp");
+        const ok = code === (site.expectedCode || totpCode(SEED));
+        res.writeHead(302, { location: ok ? "/account" : "/verify" });
+        res.end();
+      });
+      return;
+    }
     if (req.method === "POST" && url.pathname === "/session") {
       let body = "";
       req.on("data", (c) => { body += c; });
@@ -366,6 +389,75 @@ test("a full profile answers profile_busy", { skip: !chromiumReady }, async () =
     const busy = await b.call("browser_open", { url: `${s.base}/`, scope: "company" }, { task_id: "tB", agent_id: "agentB" });
     assert.equal(busy.meta.reason, "profile_busy");
   } finally {
+    await b.close();
+    s.server.close();
+  }
+});
+
+test("2FA with a saved authenticator key: the bridge types the current code", { skip: !chromiumReady }, async () => {
+  const s = await site();
+  site.expectedCode = null;
+  const vault = fakeVault(s.base);
+  vault.take = async () => ({ type: "password", username: "me@example.com", password: PASSWORD, totp: SEED });
+  const b = await start(vault);
+  try {
+    await b.call("browser_open", { url: `${s.base}/mfa-login` });
+    const signed = await b.call("browser_sign_in");
+    assert.equal(signed.meta.sign_in, "signed_in");
+    assert.equal(signed.meta.title, "Account");
+    assert.equal(s.posts.at(-1).otp, totpCode(SEED));
+    for (const part of signed.content) assert.ok(!JSON.stringify(part).includes(SEED.secret));
+  } finally {
+    await b.close();
+    s.server.close();
+  }
+});
+
+test("2FA by email or SMS: Scout asks the person for the code, the bridge types it", { skip: !chromiumReady }, async () => {
+  const s = await site();
+  site.expectedCode = "482913";
+  const vault = fakeVault(s.base);
+  let answer;
+  const answered = new Promise((resolve) => { answer = resolve; });
+  const calls = { requested: 0, taken: 0 };
+  vault.requestCode = async ({ origin }) => { calls.requested += 1; assert.equal(origin, s.base); return { ok: true, questionId: "q-code" }; };
+  vault.waitCredential = async () => { await answered; return "connected"; };
+  vault.takeCode = async ({ questionId }) => { calls.taken += 1; assert.equal(questionId, "q-code"); return "482913"; };
+  const b = await start(vault);
+  try {
+    await b.call("browser_open", { url: `${s.base}/mfa-login` });
+    const first = await b.call("browser_sign_in");
+    assert.equal(first.meta.status, "waiting_for_user");
+    assert.match(first.meta.message, /verification code/);
+    answer();
+    const second = await b.call("browser_sign_in");
+    assert.equal(second.meta.sign_in, "signed_in");
+    assert.equal(second.meta.title, "Account");
+    assert.deepEqual(calls, { requested: 1, taken: 1 });
+    for (const part of second.content) assert.ok(!JSON.stringify(part).includes("482913"));
+  } finally {
+    site.expectedCode = null;
+    await b.close();
+    s.server.close();
+  }
+});
+
+test("2FA declined: the sign-in reports it and stays on the code page", { skip: !chromiumReady }, async () => {
+  const s = await site();
+  site.expectedCode = "000001";
+  const vault = fakeVault(s.base);
+  vault.requestCode = async () => ({ ok: true, questionId: "q-code" });
+  vault.waitCredential = async () => "declined";
+  vault.takeCode = async () => assert.fail("no code to take");
+  const b = await start(vault);
+  try {
+    await b.call("browser_open", { url: `${s.base}/mfa-login` });
+    const signed = await b.call("browser_sign_in");
+    assert.equal(signed.meta.sign_in, "failed");
+    assert.equal(signed.meta.reason, "person_declined_code");
+    assert.equal(signed.meta.title, "Verify");
+  } finally {
+    site.expectedCode = null;
     await b.close();
     s.server.close();
   }

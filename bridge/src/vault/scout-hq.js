@@ -108,7 +108,20 @@ class ScoutHqVault {
     return { ok: true, questionId: String(data.questionId) };
   }
 
-  /** Waits for the card: "connected", "declined" or "timeout". */
+  /** The site asks for a verification code: a card asks the sender to type it. */
+  async requestCode({ taskId, agentId, origin, site, hint }) {
+    const { status, data } = await this.call("/browser/vault/code/request", { taskId, agentId, origin, site, hint: hint || null });
+    if (status !== 201 || !data || !ID.test(String(data.questionId || ""))) return { ok: false };
+    return { ok: true, questionId: String(data.questionId) };
+  }
+
+  /** The code the person typed, once (HQ deletes it), or null. */
+  async takeCode({ taskId, agentId, questionId }) {
+    const { status, data } = await this.call("/browser/vault/code/take", { taskId, agentId, questionId });
+    return status === 200 && data && typeof data.code === "string" ? data.code : null;
+  }
+
+  /** Waits for a card: "connected" (answered), "declined" or "timeout". */
   async waitCredential({ taskId, agentId, questionId, isCanceled = () => false }) {
     // HQ ends the question itself (10 minutes); this is only a backstop.
     const deadline = Date.now() + 15 * 60 * 1000;

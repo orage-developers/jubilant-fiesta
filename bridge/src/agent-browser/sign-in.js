@@ -11,8 +11,11 @@
 //    the sign-in continues by itself. Meanwhile the tool answers
 //    `waiting_for_user`; calling browser_sign_in again keeps waiting.
 // 3. The login is taken from HQ for this one fill, typed, and dropped.
-//    Two-step forms (user name first, then password) and authenticator codes
-//    are handled.
+//    Two-step forms (user name first, then password) are handled.
+// 4. Verification step (2FA): with an authenticator key saved with the login
+//    (Google Authenticator and the like), the bridge types the current code.
+//    Without one (a code sent by email or SMS), Scout shows the person a card
+//    to type the code; HQ seals it and the bridge takes it once and types it.
 
 const { randomId, sleep } = require("../util");
 const { totpCode } = require("./totp");
@@ -33,11 +36,18 @@ const USERNAME = [
 const OTP = [
   "input[autocomplete=one-time-code]:visible",
   "input[name*=otp i]:visible",
-  "input[name*=totp i]:visible",
   "input[id*=otp i]:visible",
-  "input[id*=totp i]:visible",
   "input[name*=two_factor i]:visible",
-  "input[name=app_otp]:visible",
+  "input[name*=twofactor i]:visible",
+  "input[name*='2fa' i]:visible",
+  "input[id*='2fa' i]:visible",
+  "input[name*=mfa i]:visible",
+  "input[id*=mfa i]:visible",
+  "input[name*=verification i]:visible",
+  "input[id*=verification i]:visible",
+  "input[name*=code i][inputmode=numeric]:visible",
+  "input[inputmode=numeric][maxlength='6']:visible",
+  "input[inputmode=numeric][maxlength='8']:visible",
 ].join(", ");
 const SUBMIT = "button[type=submit]:visible, input[type=submit]:visible, form button:not([type]):visible";
 
@@ -95,16 +105,24 @@ async function fillLogin(page, origin, secret) {
       await settle(page);
     }
   }
+}
 
-  if (secret.totp) {
-    const otp = await firstVisible(page, OTP);
-    if (otp) {
-      guard();
-      await otp.fill(totpCode(secret.totp));
-      await otp.press("Enter");
+/** Types a verification code into the page's code field and sends it. */
+async function fillCode(page, origin, code) {
+  if (originOf(page.url()) !== origin) throw Object.assign(new Error("origin_changed"), { code: "origin_changed" });
+  const otp = await firstVisible(page, OTP);
+  if (!otp) return false;
+  await otp.fill(code);
+  await otp.press("Enter");
+  await settle(page);
+  if (await firstVisible(page, OTP)) {
+    const submit = await firstVisible(page, SUBMIT);
+    if (submit) {
+      await submit.click().catch(() => {});
       await settle(page);
     }
   }
+  return true;
 }
 
 class SignIn {
@@ -168,12 +186,35 @@ class SignIn {
     let secret = await this.vault.take({ credentialId: chosen.id, ...who, grantId: randomId("sg", 12), origin });
     let status = "failed";
     let reason = null;
+    let codeAsked = false;
     try {
       await fillLogin(page, origin, secret);
-      // A password field still on screen after sending it: the site refused.
-      const stillForm = (await page.locator(PASSWORD).count()) > 0;
-      status = stillForm ? "failed" : "signed_in";
-      reason = stillForm ? "still_on_sign_in_page" : null;
+      if (secret.totp && (await firstVisible(page, OTP))) await fillCode(page, origin, totpCode(secret.totp));
+      secret = null;
+      // Verification step with no key (or a code the key did not cover): ask the person.
+      if (!(await firstVisible(page, PASSWORD)) && (await firstVisible(page, OTP)) && typeof this.vault.requestCode === "function") {
+        codeAsked = true;
+        const asked = await this.vault.requestCode({ ...who, origin, site: new URL(origin).hostname, hint: null });
+        if (asked.ok) {
+          onWaiting("code");
+          const answer = await this.vault.waitCredential({ ...who, questionId: asked.questionId, isCanceled: () => session.closed });
+          if (answer === "connected") {
+            let code = await this.vault.takeCode({ ...who, questionId: asked.questionId });
+            if (code) await fillCode(page, origin, code);
+            code = null;
+          } else {
+            reason = answer === "declined" ? "person_declined_code" : "no_code";
+          }
+        }
+      }
+      if (await firstVisible(page, PASSWORD)) {
+        reason = "still_on_sign_in_page"; // the site refused the login
+      } else if (await firstVisible(page, OTP)) {
+        reason = reason || (codeAsked ? "verification_code_refused" : "verification_code_needed");
+      } else {
+        status = "signed_in";
+        reason = null;
+      }
     } catch (e) {
       reason = e.code || "fill_failed";
     } finally {
@@ -190,4 +231,4 @@ class SignIn {
   }
 }
 
-module.exports = { SignIn, fillLogin, PASSWORD };
+module.exports = { SignIn, fillLogin, fillCode, PASSWORD, OTP };

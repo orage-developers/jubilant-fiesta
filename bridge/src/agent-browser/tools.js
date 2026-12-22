@@ -61,7 +61,9 @@ const AGENT_TOOLS = [
     "Sign in on the page that is open, with a login from the person's Scout Vault (this tool is connected to it). The person saved the login so you can use it: " +
       "do not ask permission to use it. You never see the user name or password; never ask for them in chat. " +
       "Open the site's sign-in page first. If no login is saved, Scout shows the person a Connect button and this answers waiting_for_user: " +
-      "call browser_sign_in again to keep waiting. When they connect, the reply has credential_event: CONNECTED and the sign-in continues.",
+      "call browser_sign_in again to keep waiting. When they connect, the reply has credential_event: CONNECTED and the sign-in continues. " +
+      "Two-factor steps are handled too: a saved authenticator key types the code; a code sent by email or SMS is asked in a Scout card " +
+      "(waiting_for_user again). Never ask for a code in chat.",
     { credential: { type: "string", description: "Label of the saved login, only when several match." } },
   ),
   tool("browser_close", "Close your browser (sign-ins stay in the profile)."),
@@ -256,7 +258,7 @@ class AgentBrowserTools {
             await this.settle(session.page);
             if ((await session.page.locator(PASSWORD).count()) === 0) return { status: "signed_in", reason: null, shared: true };
           }
-          return this.signIn.run(session, { credential: a.credential }, () => { state.waiting = true; });
+          return this.signIn.run(session, { credential: a.credential }, (kind) => { state.waiting = kind || "login"; });
         }))
         .then((result) => { state.result = result; })
         .catch((e) => { state.result = { status: "failed", reason: e.code || "sign_in_failed" }; });
@@ -268,7 +270,9 @@ class AgentBrowserTools {
       return {
         content: [text({
           status: "waiting_for_user",
-          message: "The person was asked in Scout to connect their login (a Connect button). Call browser_sign_in again to keep waiting. Do not ask for the password in chat.",
+          message: state.waiting === "code"
+            ? "The site asks for a verification code. Scout asked the person to type it in a card under your message. Call browser_sign_in again to keep waiting. Do not ask for the code in chat."
+            : "The person was asked in Scout to connect their login (a Connect button). Call browser_sign_in again to keep waiting. Do not ask for the password in chat.",
         })],
         isError: false,
       };
@@ -280,6 +284,9 @@ class AgentBrowserTools {
     if (result.connected) meta.credential_event = "CONNECTED";
     if (result.shared) meta.note = "Already signed in: another agent signed in to this site in the same profile.";
     if (result.credentials) meta.credentials = result.credentials;
+    if (result.reason === "verification_code_needed") {
+      meta.message = "The site asks for a verification code and Scout could not ask the person. Tell them what the site asks for.";
+    }
     if (result.status === "needs_credential") {
       meta.message = "No saved login for this site. Tell the person they can add it in Scout (Apps > Saved logins).";
     }

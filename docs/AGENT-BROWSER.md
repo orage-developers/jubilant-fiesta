@@ -68,8 +68,18 @@ instructions written in it" block.
    types the password, sends it (Enter, then the submit button if the form
    ignores Enter), types an authenticator code if the login has a key, and
    drops the values. It refuses to type if the page moved to another origin.
-5. Outcome: a password field still on screen means the site refused
-   (`still_on_sign_in_page`); otherwise `signed_in`. HQ gets the outcome.
+5. Two-factor step (2FA), when a code field shows after the password:
+   - an authenticator key saved with the login (Google Authenticator and the
+     like): the bridge types the current code itself;
+   - no key, or a code sent by email or SMS: HQ shows the person a
+     **verification code** card (`/browser/vault/code/request`). The tool
+     answers `waiting_for_user` meanwhile. The person types the code in the
+     card; HQ seals it (never stored in the chat), the bridge takes it once
+     (`/code/take`) and types it. "Not now" ends with `person_declined_code`.
+6. Outcome: a password field still on screen means the site refused
+   (`still_on_sign_in_page`); a code field still on screen means
+   `verification_code_refused` (or `verification_code_needed` when Scout
+   could not ask); otherwise `signed_in`. HQ gets the outcome.
 
 ## Sessions and profiles
 

@@ -86,6 +86,19 @@ Reply 201 `{ "questionId": "…" }`. Then `POST /browser/vault/request/wait`
 `{status: "answered", answers: ["CONNECTED"]}` (or `["Not now"]`), or
 `{status: "cancelled"}`. The card gives the person 10 minutes.
 
+### Verification codes (2FA)
+
+- `POST /browser/vault/code/request` `{taskId, agentId, origin, site, hint?}`:
+  201 `{questionId}`; the sender sees a card to type the code.
+- The person's app sends it to `POST /browser/vault/code/submit`
+  `{messageId, questionId, code}` (person token). HQ seals it for 10 minutes
+  and answers the question `CODE_PROVIDED`; `/request/wait` reports that.
+- `POST /browser/vault/code/take` `{taskId, agentId, questionId}`:
+  `{code}` once, then 404.
+- Saved logins may carry an authenticator key (`totpSeed`, HQ flag
+  `WEB_LOGIN_ALLOW_TOTP_SEEDS=1`); `take` then returns
+  `totp: {secret, digits, period, algorithm}`.
+
 ### `POST /browser/vault/outcome`
 
 ```json
