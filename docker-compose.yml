@@ -40,13 +40,26 @@ services:
     image: public.ecr.aws/skyvern/skyvern:${SKYVERN_TAG:-latest}
     container_name: scout-browser-skyvern
     restart: unless-stopped
+    # Lite mode: API and headless Chromium only. No virtual display, VNC,
+    # websockify or screenshot streaming worker (skyvern/entrypoint-lite.sh).
+    entrypoint: ["/bin/bash", "/scout/entrypoint-lite.sh"]
     # LLM provider keys and model (see skyvern.env.example).
     env_file:
       - skyvern.env
     environment:
       DATABASE_STRING: postgresql+psycopg://skyvern:${SKYVERN_DB_PASSWORD}@postgres:5432/skyvern
-      BROWSER_TYPE: chromium-headful
+      # Lite mode (agents only, nobody watches): headless browser, no HAR
+      # capture, no video compression pass, no browser console logs, no
+      # telemetry. compose.streaming.yml switches back to the headful browser.
+      BROWSER_TYPE: chromium-headless
       BROWSER_STREAMING_MODE: cdp
+      BROWSER_HAR_RECORDING_ENABLED: "false"
+      VIDEO_COMPRESSION_ENABLED: "false"
+      BROWSER_LOGS_ENABLED: "false"
+      ENABLE_LOG_ARTIFACTS: "false"
+      SKYVERN_TELEMETRY: "false"
+      # No uvicorn auto-reload: saves a supervisor process and file watching.
+      SKYVERN_DEV_NO_RELOAD: "true"
       DOWNLOAD_PATH: /data/downloads
       BROWSER_SESSION_BASE_PATH: /data/browser_sessions
       ENABLE_CODE_BLOCK: "false"
@@ -67,6 +80,7 @@ services:
       - ./data/skyvern/browser_sessions:/data/browser_sessions
       # Skyvern writes its API key here on the first start; the bridge reads it.
       - ./data/skyvern/config:/app/.skyvern
+      - ./skyvern/entrypoint-lite.sh:/scout/entrypoint-lite.sh:ro
     depends_on:
       postgres:
         condition: service_healthy
@@ -76,7 +90,9 @@ services:
       timeout: 5s
       retries: 30
       start_period: 180s
-    shm_size: 1gb
+    shm_size: 512mb
+    # Upper bound so a runaway page cannot take the machine.
+    mem_limit: ${SKYVERN_MEM_LIMIT:-2g}
     networks:
       - internal
 

@@ -33,4 +33,6 @@ docker compose config -q
 | Skyvern API calls | `bridge/src/skyvern-client.js` |
 | Scout HQ contract | `docs/CONNECTIONS.md`, `bridge/src/vault/scout-hq.js` |
 | Containers | `docker-compose.yml` |
+| LLM for Skyvern (Scout API relay) | `docs/LLM.md`, `bridge/src/llm-proxy.js` |
+| Lite mode | `skyvern/entrypoint-lite.sh`, `docker-compose.yml` (skyvern environment) |
 | Live view (hidden) | `docs/STREAMING.md`, `bridge/src/streaming.js`, `compose.streaming.yml` |

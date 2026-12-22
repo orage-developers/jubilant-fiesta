@@ -9,7 +9,8 @@
 | `SKYVERN_VAULT_TOKEN` | `.env`, Skyvern env | Skyvern |
 | `SCOUT_DEVICE_TOKEN` | `.env` | Bridge |
 | Skyvern API key | `data/skyvern/config` | Bridge, Skyvern |
-| LLM key | `skyvern.env` | Skyvern |
+| Scout API relay token (`sdt_ar_…`) | `.env` | Bridge only; Skyvern calls the bridge with `SKYVERN_VAULT_TOKEN` |
+| Own LLM key (if used) | `skyvern.env` | Skyvern |
 | Signed-in sessions | `data/skyvern/browser_sessions` | Skyvern's browser |
 
 `.env`, `skyvern.env` and `data/` are git-ignored. `scripts/setup.sh` creates
@@ -25,6 +26,8 @@ the env files with mode 600.
   run, bound to one origin and task, at most `GRANT_MAX_READS` reads within
   `GRANT_TTL_S`, revoked when the run ends. Grants are in memory only.
 - The vault endpoint refuses any credential that is not a Scout grant.
+- The LLM proxy takes only `SKYVERN_VAULT_TOKEN` (never the agents' token) and
+  exists only while the relay is configured.
 - Log lines go through `redact()`, which hides every field whose name looks like
   a password, secret, token, key, cookie or card number.
 - URLs must be https, without user info, IP literals or private host names

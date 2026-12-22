@@ -11,6 +11,7 @@
 | Vault providers | `bridge/src/vault/` | `scout-hq` (HQ contract), `dev-file`, `none` |
 | Profiles | `bridge/src/profiles.js` | Person and company browser profiles in Skyvern |
 | Skyvern client | `bridge/src/skyvern-client.js` | Calls to Skyvern's `/v1` API |
+| LLM proxy | `bridge/src/llm-proxy.js` | Skyvern's model through the Scout API relay (docs/LLM.md) |
 | Streaming | `bridge/src/streaming.js` | Hidden: live view embed tokens |
 
 ## A sign-in, step by step

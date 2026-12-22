@@ -7,6 +7,7 @@
 //   GET  /v1/status          bridge token: details for the connector
 //   POST /mcp                bridge token: MCP for the agents
 //   *    /vault/items[/:id]  vault token: Skyvern's custom credential vault
+//   POST /llm/anthropic/v1/messages  vault token: Skyvern's LLM through the Scout API relay
 //   POST /v1/live/...        hidden until BROWSER_STREAMING=1
 
 const http = require("node:http");
@@ -20,6 +21,7 @@ const { Attempts } = require("./attempts");
 const { createMcp } = require("./mcp");
 const { createVaultEndpoint } = require("./vault-endpoint");
 const { createStreaming } = require("./streaming");
+const { createLlmProxy } = require("./llm-proxy");
 const { bearerMatches, log, sendJson } = require("./util");
 
 function createApp(cfg, deps = {}) {
@@ -31,6 +33,7 @@ function createApp(cfg, deps = {}) {
 
   const handlers = [
     createVaultEndpoint({ cfg, grants, vault }),
+    createLlmProxy({ cfg, fetchImpl: deps.fetchImpl }),
     createMcp({ cfg, attempts }),
     createStreaming({ cfg, skyvern, attempts }),
   ];
@@ -45,6 +48,7 @@ function createApp(cfg, deps = {}) {
       version: cfg.version,
       skyvern: skyvernUp ? "up" : "down",
       vault: { provider: vault.name, ready: vaultState.ready, error: vaultState.error || null },
+      llm: cfg.llmRelay.url ? "scout-relay" : "skyvern",
     };
     healthCache = { at: Date.now(), value };
     return value;

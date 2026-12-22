@@ -38,23 +38,40 @@ to it over one Docker network and one MCP endpoint.
 | `scripts/setup.sh` | Creates `.env`, `skyvern.env` and `data/`, with new random tokens |
 | `scripts/status.sh` | Container state and bridge health |
 | `examples/dev-vault.example.json` | Development vault (no real accounts) |
-| `docs/` | Architecture, connections, security, streaming |
+| `skyvern/entrypoint-lite.sh` | Lite Skyvern start: API and headless browser only |
+| `docs/` | Architecture, connections, LLM options, security, streaming |
 
 ## Install
 
-Requirements: Docker with Compose v2, about 4 GB of RAM for Skyvern's browser,
-and an LLM key for Skyvern.
+Requirements: Docker with Compose v2, about 1.5 GB of free RAM (Skyvern idles
+near 800 MB in lite mode and is capped at `SKYVERN_MEM_LIMIT`, 2 GB), and an
+LLM for Skyvern: the Scout API relay of Scout HQ or an own key
+([docs/LLM.md](docs/LLM.md)).
 
 ```bash
 ./scripts/setup.sh            # creates .env and skyvern.env, never overwrites them
-$EDITOR skyvern.env           # one LLM provider key
-$EDITOR .env                  # SCOUT_HQ_URL and SCOUT_DEVICE_TOKEN, or VAULT_PROVIDER
+$EDITOR .env                  # SCOUT_HQ_URL, SCOUT_DEVICE_TOKEN, SCOUT_LLM_RELAY_URL/TOKEN
+$EDITOR skyvern.env           # only to use an own LLM key instead of the Scout API
 docker compose up -d --build
 ./scripts/status.sh
 ```
 
 The first Skyvern start runs its database migrations and takes a few minutes.
 The bridge waits until Skyvern is healthy.
+
+## Lite mode (default)
+
+The stack is built for agents, not for people watching:
+
+- headless Chromium; no virtual display, VNC, websockify or screenshot
+  streaming worker (`skyvern/entrypoint-lite.sh` replaces the image's entrypoint);
+- no uvicorn auto-reload, HAR capture, video compression pass, browser console
+  logs or telemetry;
+- no Skyvern UI and no published Skyvern port;
+- Skyvern capped at `SKYVERN_MEM_LIMIT` (2 GB).
+
+Measured on the test machine: 1.2 GB and 9 processes before, about 800 MB and
+one process after. `compose.streaming.yml` (hidden) brings the full mode back.
 
 ## Connect agents and the connector
 

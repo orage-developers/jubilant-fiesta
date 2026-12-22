@@ -86,6 +86,14 @@ function loadConfig(env = process.env) {
       allowInsecureUrls: flag(env.DEV_ALLOW_INSECURE_URLS),
     },
 
+    // LLM for Skyvern through the Scout API relay of Scout HQ (llm-proxy.js).
+    // Off unless both are set. The token is a relay token (sdt_ar_...).
+    llmRelay: {
+      url: trimSlash(env.SCOUT_LLM_RELAY_URL || ""),
+      token: env.SCOUT_LLM_RELAY_TOKEN || "",
+      timeoutMs: int(env.SCOUT_LLM_RELAY_TIMEOUT_MS, 300000, 10000, 900000),
+    },
+
     // Live view (web streaming). Prepared, not offered: off by default and
     // no tool or route is visible while it is off. See docs/STREAMING.md.
     streaming: {
@@ -117,6 +125,9 @@ function validateConfig(cfg) {
   }
   if (cfg.vault.provider === "dev-file" && !cfg.vault.devFile) {
     problems.push("VAULT_PROVIDER=dev-file needs DEV_VAULT_FILE");
+  }
+  if (Boolean(cfg.llmRelay.url) !== Boolean(cfg.llmRelay.token)) {
+    problems.push("SCOUT_LLM_RELAY_URL and SCOUT_LLM_RELAY_TOKEN go together");
   }
   return problems;
 }

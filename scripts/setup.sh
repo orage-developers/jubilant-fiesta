@@ -20,7 +20,10 @@ fi
 if [ ! -f skyvern.env ]; then
   cp skyvern.env.example skyvern.env
   chmod 600 skyvern.env
-  echo "Created skyvern.env. Fill one LLM provider key."
+  # The Scout API block calls the bridge with the bridge's Skyvern token.
+  vault_token="$(grep -E '^SKYVERN_VAULT_TOKEN=' .env | cut -d= -f2)"
+  sed -i "0,/^ANTHROPIC_API_KEY=$/s//ANTHROPIC_API_KEY=${vault_token}/" skyvern.env
+  echo "Created skyvern.env for the Scout API. Set SCOUT_LLM_RELAY_URL and SCOUT_LLM_RELAY_TOKEN in .env (docs/LLM.md)."
 else
   echo "skyvern.env exists, left as is."
 fi

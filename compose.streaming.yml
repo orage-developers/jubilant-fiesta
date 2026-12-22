@@ -14,7 +14,11 @@
 
 services:
   skyvern:
+    # Full mode: the image's own entrypoint (virtual display, VNC, streaming
+    # worker) and a headful browser that can be watched.
+    entrypoint: ["/bin/bash", "/app/entrypoint-skyvern.sh"]
     environment:
+      BROWSER_TYPE: chromium-headful
       SKYVERN_APP_URL: ${STREAMING_APP_URL:-http://localhost:8080}
     ports:
       - "127.0.0.1:${STREAMING_API_PORT:-8000}:8000"

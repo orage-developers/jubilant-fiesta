@@ -312,3 +312,71 @@ test("streaming is hidden unless enabled", async () => {
     await on.close();
   }
 });
+
+test("LLM proxy: Skyvern's plain call goes to the Scout relay streamed and comes back as one message", async () => {
+  const http = require("node:http");
+  const seen = [];
+  const events = [
+    { type: "message_start", message: { id: "msg_1", type: "message", role: "assistant", model: "claude-sonnet-5-5", content: [], stop_reason: null, usage: { input_tokens: 10, output_tokens: 0 } } },
+    { type: "content_block_start", index: 0, content_block: { type: "thinking", thinking: "" } },
+    { type: "content_block_delta", index: 0, delta: { type: "thinking_delta", thinking: "look" } },
+    { type: "content_block_delta", index: 0, delta: { type: "signature_delta", signature: "sig" } },
+    { type: "content_block_stop", index: 0 },
+    { type: "content_block_start", index: 1, content_block: { type: "text", text: "" } },
+    { type: "content_block_delta", index: 1, delta: { type: "text_delta", text: "{\"actions\":" } },
+    { type: "content_block_delta", index: 1, delta: { type: "text_delta", text: "[]}" } },
+    { type: "content_block_stop", index: 1 },
+    { type: "content_block_start", index: 2, content_block: { type: "tool_use", id: "tu_1", name: "click", input: {} } },
+    { type: "content_block_delta", index: 2, delta: { type: "input_json_delta", partial_json: "{\"id\":" } },
+    { type: "content_block_delta", index: 2, delta: { type: "input_json_delta", partial_json: "7}" } },
+    { type: "content_block_stop", index: 2 },
+    { type: "message_delta", delta: { stop_reason: "end_turn" }, usage: { output_tokens: 42 } },
+    { type: "message_stop" },
+  ];
+  const hq = http.createServer((req, res) => {
+    let raw = "";
+    req.on("data", (c) => { raw += c; });
+    req.on("end", () => {
+      seen.push({ path: req.url, key: req.headers["x-api-key"], body: JSON.parse(raw) });
+      res.writeHead(200, { "content-type": "text/event-stream" });
+      for (const e of events) res.write(`event: ${e.type}\ndata: ${JSON.stringify(e)}\n\n`);
+      res.end();
+    });
+  });
+  await new Promise((resolve) => hq.listen(0, "127.0.0.1", resolve));
+  const relayUrl = `http://127.0.0.1:${hq.address().port}`;
+  const app = await start(config({ SCOUT_LLM_RELAY_URL: relayUrl, SCOUT_LLM_RELAY_TOKEN: "sdt_ar_test" }), { vault: fakeVault() });
+  try {
+    const call = (key) => fetch(`${app.base}/llm/anthropic/v1/messages`, {
+      method: "POST",
+      headers: { "x-api-key": key, "content-type": "application/json", "anthropic-version": "2023-06-01" },
+      body: JSON.stringify({ model: "claude-sonnet-5-5", max_tokens: 128000, messages: [{ role: "user", content: "hi" }] }),
+    });
+    assert.equal((await call(BRIDGE_TOKEN)).status, 401, "the agents' token does not open the LLM");
+    const res = await call(VAULT_TOKEN);
+    assert.equal(res.status, 200);
+    const message = await res.json();
+    assert.equal(seen[0].path, "/llm/anthropic/v1/messages");
+    assert.equal(seen[0].key, "sdt_ar_test", "the relay token is added by the bridge");
+    assert.equal(seen[0].body.stream, true, "the relay gets a streamed request");
+    assert.equal(message.id, "msg_1");
+    assert.equal(message.stop_reason, "end_turn");
+    assert.equal(message.usage.output_tokens, 42);
+    assert.deepEqual(message.content[0], { type: "thinking", thinking: "look", signature: "sig" });
+    assert.deepEqual(message.content[1], { type: "text", text: "{\"actions\":[]}" });
+    assert.deepEqual(message.content[2], { type: "tool_use", id: "tu_1", name: "click", input: { id: 7 } });
+  } finally {
+    await app.close();
+    await new Promise((resolve) => hq.close(resolve));
+  }
+});
+
+test("LLM proxy is absent without a relay", async () => {
+  const app = await start(config(), { vault: fakeVault() });
+  try {
+    const res = await fetch(`${app.base}/llm/anthropic/v1/messages`, { method: "POST", headers: { "x-api-key": VAULT_TOKEN }, body: "{}" });
+    assert.equal(res.status, 404);
+  } finally {
+    await app.close();
+  }
+});
