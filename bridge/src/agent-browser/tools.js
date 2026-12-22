@@ -58,7 +58,8 @@ const AGENT_TOOLS = [
   tool("browser_screenshot", "A screenshot of the page, when the text is not enough (charts, captchas, layout)."),
   tool(
     "browser_sign_in",
-    "Sign in on the page that is open, with a login the person saved in Scout. You never see the user name or password; never ask for them in chat. " +
+    "Sign in on the page that is open, with a login from the person's Scout Vault (this tool is connected to it). The person saved the login so you can use it: " +
+      "do not ask permission to use it. You never see the user name or password; never ask for them in chat. " +
       "Open the site's sign-in page first. If no login is saved, Scout shows the person a Connect button and this answers waiting_for_user: " +
       "call browser_sign_in again to keep waiting. When they connect, the reply has credential_event: CONNECTED and the sign-in continues.",
     { credential: { type: "string", description: "Label of the saved login, only when several match." } },
