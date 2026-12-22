@@ -87,6 +87,12 @@ function site() {
       res.end();
       return;
     }
+    if (url.pathname === "/oauth") {
+      const port = server.address().port;
+      res.writeHead(200, { "content-type": "text/html" });
+      res.end(`<html><head><title>Authorize</title><script>setTimeout(() => { location.href = "http://localhost:${port}/account"; }, 2000);</script></head><body>Waiting for approval…</body></html>`);
+      return;
+    }
     if (url.pathname === "/flaky") {
       site.flaky = (site.flaky || 0) + 1;
       res.writeHead(site.flaky === 1 ? 503 : 200, { "content-type": "text/html" });
@@ -458,6 +464,25 @@ test("2FA declined: the sign-in reports it and stays on the code page", { skip: 
     assert.equal(signed.meta.title, "Verify");
   } finally {
     site.expectedCode = null;
+    await b.close();
+    s.server.close();
+  }
+});
+
+test("browser_wait waits on an OAuth page and returns when it redirects to another site", { skip: !chromiumReady }, async () => {
+  const s = await site();
+  const b = await start(fakeVault(s.base));
+  try {
+    await b.call("browser_open", { url: `${s.base}/oauth`, scope: "none" });
+    const started = Date.now();
+    const waited = await b.call("browser_wait", { seconds: 20 });
+    assert.ok(Date.now() - started < 15000, "returns early");
+    assert.equal(waited.meta.moved_to_another_site, true);
+    assert.equal(waited.meta.title, "Account");
+    const still = await b.call("browser_wait", { seconds: 1 });
+    assert.equal(still.meta.moved_to_another_site, false);
+    assert.equal(still.meta.waited_s, 1);
+  } finally {
     await b.close();
     s.server.close();
   }

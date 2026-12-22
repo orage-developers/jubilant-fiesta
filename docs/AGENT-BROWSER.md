@@ -30,6 +30,7 @@ Every tool takes `task_id` and `agent_id`; the session belongs to that pair.
 | `browser_press` | `key` | Enter, Tab, Escape, ArrowDown, PageDown, … |
 | `browser_scroll` | `direction` | Scrolls and reads |
 | `browser_back` | | Previous page |
+| `browser_wait` | `seconds?` (default 30, max 60) | Waits on the page, then reads it; returns early when the page moves to another website. For OAuth / single sign-on / consent pages: the agent tells the person, then waits at least 30 seconds |
 | `browser_extract` | `max_chars?` | Whole visible text, for long pages |
 | `browser_screenshot` | | JPEG, when the text is not enough |
 | `browser_sign_in` | `credential?` | The bridge types the person's saved login into the open page |

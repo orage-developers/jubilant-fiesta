@@ -52,6 +52,13 @@ const AGENT_TOOLS = [
   tool("browser_press", "Press a key on the page: Enter, Tab, Escape, ArrowDown, PageDown, …", { key: { type: "string" } }, ["key"]),
   tool("browser_scroll", "Scroll the page down or up, then read it.", { direction: { type: "string", enum: ["down", "up"] } }, ["direction"]),
   tool("browser_back", "Go back to the previous page."),
+  tool(
+    "browser_wait",
+    "Wait on the page, then read it. Use on OAuth / single sign-on / consent pages (Sign in with Google, Microsoft, Apple, GitHub authorize) " +
+      "and other pages that redirect by themselves or wait for the person to approve on their phone: wait at least 30 seconds before deciding it failed. " +
+      "Returns early when the page moves to another website.",
+    { seconds: { type: "integer", minimum: 1, maximum: 60, description: "How long to wait (default 30)." } },
+  ),
   tool("browser_extract", "Read the whole visible text of the page, without references (for long articles, tables, results).", {
     max_chars: { type: "integer", minimum: 1000, maximum: 50000 },
   }),
@@ -213,6 +220,24 @@ class AgentBrowserTools {
         await page.mouse.wheel(0, a.direction === "up" ? -700 : 700);
         await sleep(400);
         return this.snapshotReply(session);
+      case "browser_wait": {
+        const seconds = Math.min(60, Math.max(1, Number(a.seconds) || 30));
+        const start = page.url();
+        const startOrigin = (() => { try { return new URL(start).origin; } catch { return ""; } })();
+        const until = Date.now() + seconds * 1000;
+        let moved = false;
+        while (Date.now() < until && !session.closed) {
+          await session.page.waitForTimeout(1000);
+          const now = (() => { try { return new URL(session.page.url()).origin; } catch { return ""; } })();
+          if (now && now !== startOrigin) {
+            moved = true;
+            break;
+          }
+        }
+        await this.settle(session.page);
+        const waited = Math.round((seconds * 1000 - Math.max(0, until - Date.now())) / 1000);
+        return this.snapshotReply(session, { waited_s: waited, moved_to_another_site: moved });
+      }
       case "browser_back":
         await page.goBack({ waitUntil: "domcontentloaded" }).catch(() => null);
         await this.settle(session.page);

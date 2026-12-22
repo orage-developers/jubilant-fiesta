@@ -163,7 +163,7 @@ mcp_servers:
 
 Default engine (`BROWSER_ENGINE=agent`): `browser_open`, `browser_snapshot`,
 `browser_click`, `browser_type`, `browser_select`, `browser_press`,
-`browser_scroll`, `browser_back`, `browser_extract`, `browser_screenshot`,
+`browser_scroll`, `browser_back`, `browser_wait`, `browser_extract`, `browser_screenshot`,
 `browser_sign_in`, `browser_close`. See [AGENT-BROWSER.md](AGENT-BROWSER.md).
 
 Skyvern engine (`BROWSER_ENGINE=skyvern`):
