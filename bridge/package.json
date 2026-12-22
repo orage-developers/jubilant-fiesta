@@ -1,6 +1,6 @@
 {
   "name": "scout-browser-bridge",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "description": "Connects Scout (vault, profiles), the Scout connector and the agents to a self-hosted Skyvern browser.",
   "main": "src/server.js",
@@ -12,5 +12,8 @@
     "test": "node --test test/*.test.js",
     "check": "node --check src/server.js && node --test test/*.test.js"
   },
-  "license": "UNLICENSED"
+  "license": "UNLICENSED",
+  "dependencies": {
+    "playwright-core": "1.66.1"
+  }
 }

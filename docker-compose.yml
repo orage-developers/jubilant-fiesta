@@ -1,10 +1,14 @@
-# Scout browser: a self-hosted Skyvern plus the Scout bridge.
+# Scout browser: the Scout bridge, and optionally a self-hosted Skyvern.
 #
-#   postgres  Skyvern's database (internal only)
-#   skyvern   Skyvern API and its Chromium (internal only, no published port)
-#   bridge    scout-browser: MCP for agents, Scout vault, profiles
+#   bridge    scout-browser: MCP for agents, Scout vault, browser profiles,
+#             and the headless Chromium the agents drive (BROWSER_ENGINE=agent)
 #             published on 127.0.0.1:${BRIDGE_PORT} and on the
 #             "scout-browser" network as http://scout-browser:8790
+#   skyvern   optional (profile "skyvern", BROWSER_ENGINE=skyvern): Skyvern's
+#   postgres  own AI drives the browser; needs an LLM (docs/LLM.md)
+#
+# Default: `docker compose up -d` starts the bridge only.
+# Skyvern:  `docker compose --profile skyvern up -d` and BROWSER_ENGINE=skyvern.
 #
 # Agent stacks and the Scout connector join the external network
 # "${SCOUT_BROWSER_NETWORK}" to reach the bridge. Nothing here is reachable
@@ -18,6 +22,7 @@ name: scout-browser
 services:
   postgres:
     image: postgres:14-alpine
+    profiles: ["skyvern"]
     container_name: scout-browser-postgres
     restart: unless-stopped
     volumes:
@@ -38,6 +43,7 @@ services:
   skyvern:
     # Pin a tested tag in .env (SKYVERN_TAG). "latest" moves.
     image: public.ecr.aws/skyvern/skyvern:${SKYVERN_TAG:-latest}
+    profiles: ["skyvern"]
     container_name: scout-browser-skyvern
     restart: unless-stopped
     # Lite mode: API and headless Chromium only. No virtual display, VNC,
@@ -108,6 +114,7 @@ services:
       SKYVERN_URL: http://skyvern:8000
       SKYVERN_CREDENTIALS_FILE: /skyvern-config/credentials.toml
       PROFILE_STATE_FILE: /data/profiles.json
+      BROWSER_PROFILES_DIR: /data/profiles
       # Streaming stays off in this file. See compose.streaming.yml.
       BROWSER_STREAMING: "0"
     volumes:
@@ -117,9 +124,9 @@ services:
       # - ./examples/dev-vault.json:/run/dev-vault.json:ro
     ports:
       - "127.0.0.1:${BRIDGE_PORT:-8790}:8790"
-    depends_on:
-      skyvern:
-        condition: service_healthy
+    # Chromium needs shared memory; one browser per open session.
+    shm_size: 1gb
+    mem_limit: ${BRIDGE_MEM_LIMIT:-1536m}
     networks:
       internal: {}
       scout-browser:

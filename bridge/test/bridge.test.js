@@ -20,6 +20,7 @@ const PASSWORD = "correct horse battery staple";
 function config(overrides = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "scout-browser-test-"));
   const cfg = loadConfig({
+    BROWSER_ENGINE: "skyvern",
     SCOUT_BROWSER_TOKEN: BRIDGE_TOKEN,
     SKYVERN_VAULT_TOKEN: VAULT_TOKEN,
     SKYVERN_API_KEY: "test",

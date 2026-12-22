@@ -73,6 +73,19 @@ Reply 200: `{ "type": "password", "username": "…", "password": "…", "totp": 
 or, with an authenticator key, `"totp": { "secret": "BASE32…" }`.
 A `"type": "secret"` login answers `{ "type": "secret", "value": "…", "label": "…" }`.
 
+### `POST /browser/vault/request` and `/request/wait`
+
+No saved login fits: the bridge asks HQ to show the sender a Connect card.
+
+```json
+{ "taskId": "…", "agentId": "…", "origin": "https://example.com", "url": "https://example.com/login", "site": "example.com" }
+```
+
+Reply 201 `{ "questionId": "…" }`. Then `POST /browser/vault/request/wait`
+`{taskId, agentId, questionId, wait: 20}` long-polls: `{status: "pending"}`,
+`{status: "answered", answers: ["CONNECTED"]}` (or `["Not now"]`), or
+`{status: "cancelled"}`. The card gives the person 10 minutes.
+
 ### `POST /browser/vault/outcome`
 
 ```json
@@ -134,6 +147,13 @@ mcp_servers:
 ```
 
 ### Tools
+
+Default engine (`BROWSER_ENGINE=agent`): `browser_open`, `browser_snapshot`,
+`browser_click`, `browser_type`, `browser_select`, `browser_press`,
+`browser_scroll`, `browser_back`, `browser_extract`, `browser_screenshot`,
+`browser_sign_in`, `browser_close`. See [AGENT-BROWSER.md](AGENT-BROWSER.md).
+
+Skyvern engine (`BROWSER_ENGINE=skyvern`):
 
 | Tool | Arguments | Answers |
 |---|---|---|

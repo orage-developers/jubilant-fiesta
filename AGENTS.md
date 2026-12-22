@@ -28,7 +28,8 @@ docker compose config -q
 
 | Need | File |
 |---|---|
-| Tools and their schemas | `bridge/src/mcp.js` |
+| Agent-driven browser (default engine) | `docs/AGENT-BROWSER.md`, `bridge/src/agent-browser/` |
+| Tools and their schemas | `bridge/src/agent-browser/tools.js` (agent), `bridge/src/mcp.js` (Skyvern) |
 | Sign-in and task flow | `bridge/src/attempts.js` |
 | Skyvern API calls | `bridge/src/skyvern-client.js` |
 | Scout HQ contract | `docs/CONNECTIONS.md`, `bridge/src/vault/scout-hq.js` |

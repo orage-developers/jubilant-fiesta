@@ -1,15 +1,21 @@
-# Scout browser (Skyvern)
+# Scout browser
 
 A real browser for Scout agents, for websites that have no app connection
-(no MCP). It runs a self-hosted [Skyvern](https://github.com/Skyvern-AI/skyvern)
-and the **scout-browser bridge**, which connects it to Scout:
+(no MCP). The **scout-browser bridge** runs a headless Chromium that the agent
+drives with its own model, and connects it to Scout:
 
-- **Sign in** to sites without MCP, with the logins each person saved in their
-  Scout credential vault. The agent never sees a password.
-- **Fill in private data** from the vault just in time. Skyvern reads the
-  password from the bridge only while it types it, and stores nothing.
-- **Profiles**: the sign-ins are kept in Skyvern browser profiles, one per
-  person and one per company, so the next task starts signed in.
+- **Work on any website**: search, read, click, type, fill forms
+  ([docs/AGENT-BROWSER.md](docs/AGENT-BROWSER.md)). No extra LLM bill: the
+  agent's own model decides each step.
+- **Sign in** with the logins each person saved in Scout. The bridge types
+  them; the agent never sees a password. No saved login: Scout shows the
+  person a **Connect** button in the chat, and the sign-in continues once
+  they connect.
+- **Profiles**: sign-ins stay in browser profiles, one per person and one per
+  company, so the next task starts signed in.
+- **Skyvern (optional)**: `BROWSER_ENGINE=skyvern` lets a self-hosted
+  [Skyvern](https://github.com/Skyvern-AI/skyvern) drive each step with its
+  own model, which needs an LLM ([docs/LLM.md](docs/LLM.md)).
 - **Live view (web streaming)**: prepared and documented, but turned off and
   hidden ([docs/STREAMING.md](docs/STREAMING.md)).
 
@@ -59,7 +65,7 @@ docker compose up -d --build
 The first Skyvern start runs its database migrations and takes a few minutes.
 The bridge waits until Skyvern is healthy.
 
-## Lite mode (default)
+## Lite mode (Skyvern engine only)
 
 The stack is built for agents, not for people watching:
 

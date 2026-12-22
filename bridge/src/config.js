@@ -6,7 +6,7 @@
 
 const fs = require("node:fs");
 
-const VERSION = "0.1.0";
+const VERSION = "0.2.0";
 
 function flag(value, fallback = false) {
   if (value === undefined || value === null || value === "") return fallback;
@@ -44,6 +44,22 @@ function loadConfig(env = process.env) {
     // endpoint (Skyvern "custom" credential vault). Required, and it must
     // differ from the bridge token: Skyvern never gets the agents' token.
     vaultToken: env.SKYVERN_VAULT_TOKEN || "",
+
+    // agent (default): the agent drives a headless Chromium with its own
+    // model through the browser_* tools (agent-browser/). skyvern: Skyvern's
+    // own AI runs each step (browser_login / browser_task), with an LLM key.
+    engine: env.BROWSER_ENGINE === "skyvern" ? "skyvern" : "agent",
+
+    agentBrowser: {
+      profilesDir: env.BROWSER_PROFILES_DIR || "/data/profiles",
+      executablePath: env.CHROMIUM_PATH || "",
+      locale: env.BROWSER_LOCALE || "en-US",
+      idleS: int(env.SESSION_IDLE_S, 600, 60, 7200),
+      profileWaitS: int(env.PROFILE_WAIT_S, 30, 0, 600),
+      maxSessions: int(env.MAX_BROWSER_SESSIONS, 3, 1, 20),
+      snapshotMaxChars: int(env.SNAPSHOT_MAX_CHARS, 12000, 2000, 60000),
+      navigationTimeoutMs: int(env.NAVIGATION_TIMEOUT_MS, 30000, 5000, 120000),
+    },
 
     skyvern: {
       url: trimSlash(env.SKYVERN_URL || "http://skyvern:8000"),
@@ -111,7 +127,7 @@ function validateConfig(cfg) {
   if (!cfg.bridgeToken || cfg.bridgeToken.length < 24) {
     problems.push("SCOUT_BROWSER_TOKEN is missing or shorter than 24 characters");
   }
-  if (!cfg.vaultToken || cfg.vaultToken.length < 24) {
+  if (cfg.engine === "skyvern" && (!cfg.vaultToken || cfg.vaultToken.length < 24)) {
     problems.push("SKYVERN_VAULT_TOKEN is missing or shorter than 24 characters");
   }
   if (cfg.bridgeToken && cfg.bridgeToken === cfg.vaultToken) {

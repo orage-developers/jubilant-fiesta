@@ -26,6 +26,10 @@ the env files with mode 600.
   run, bound to one origin and task, at most `GRANT_MAX_READS` reads within
   `GRANT_TTL_S`, revoked when the run ends. Grants are in memory only.
 - The vault endpoint refuses any credential that is not a Scout grant.
+- Agent engine: page text never contains a password field's value; the agent
+  cannot type into a password field; there is no JavaScript tool; the bridge
+  types a login only while the page is on the origin HQ approved, and drops
+  it after the fill. Pages cannot reach private networks or this machine.
 - The LLM proxy takes only `SKYVERN_VAULT_TOKEN` (never the agents' token) and
   exists only while the relay is configured.
 - Log lines go through `redact()`, which hides every field whose name looks like
