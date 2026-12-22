@@ -13,3 +13,6 @@ data/
 node_modules/
 *.log
 .DS_Store
+
+# Local compose overrides
+docker-compose.override.yml

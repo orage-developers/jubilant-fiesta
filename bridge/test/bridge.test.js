@@ -91,6 +91,11 @@ function fakeSkyvern(baseUrl, { loginResult = "completed" } = {}) {
     async findProfileByName() { return null; },
     async createProfile({ name }) { calls.push(["createProfile", name]); return { browser_profile_id: "bp_1", name }; },
     async createSession({ browserProfileId }) { calls.push(["createSession", browserProfileId]); return { browser_session_id: "pbs_1" }; },
+    async getSession() {
+      // Like Skyvern: the session starts as "created" and runs a moment later.
+      this.sessionPolls = (this.sessionPolls || 0) + 1;
+      return this.sessionPolls % 2 === 1 ? { status: "created" } : { status: "running", browser_address: "ws://x" };
+    },
     async closeSession(id) { calls.push(["closeSession", id]); },
     async runLogin({ credentialId }) {
       const itemId = credentials.get(credentialId);

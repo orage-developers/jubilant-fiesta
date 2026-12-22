@@ -101,6 +101,10 @@ class SkyvernClient {
     return this.request("POST", "/v1/browser_sessions", body);
   }
 
+  getSession(sessionId) {
+    return this.request("GET", `/v1/browser_sessions/${encodeURIComponent(sessionId)}`);
+  }
+
   closeSession(sessionId) {
     return this.request("POST", `/v1/browser_sessions/${encodeURIComponent(sessionId)}/close`);
   }

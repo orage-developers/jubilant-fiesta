@@ -251,7 +251,24 @@ class Attempts {
       liveView: this.cfg.streaming.enabled,
     });
     attempt.sessionId = session.browser_session_id;
+    await this.waitSessionReady(session.browser_session_id);
     return session.browser_session_id;
+  }
+
+  /** A run that starts before the session's browser is up launches a second
+   * Chromium on the same profile, and Skyvern fails it with "profile is
+   * already in use" (seen on a real Skyvern). Wait for status "running". */
+  async waitSessionReady(sessionId) {
+    const deadline = Date.now() + this.cfg.runs.sessionStartS * 1000;
+    for (;;) {
+      const row = await this.skyvern.getSession(sessionId);
+      if (row && row.status === "running" && row.browser_address) return;
+      if (row && ["completed", "failed", "timed_out", "closed"].includes(row.status)) {
+        throw new Error(`browser session ended before it started (${row.status})`);
+      }
+      if (Date.now() > deadline) throw new Error("browser session did not start in time");
+      await sleep(Math.min(1000, this.cfg.runs.pollMs));
+    }
   }
 
   async closeSession(attempt) {

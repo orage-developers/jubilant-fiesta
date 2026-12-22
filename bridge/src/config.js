@@ -70,6 +70,7 @@ function loadConfig(env = process.env) {
       chunkS: int(env.RUN_CHUNK_S, 120, 5, 540),
       maxS: int(env.RUN_MAX_S, 900, 60, 7200),
       pollMs: int(env.RUN_POLL_MS, 3000, 250, 60000),
+      sessionStartS: int(env.SESSION_START_S, 90, 5, 600),
       keepS: int(env.ATTEMPT_KEEP_S, 3600, 60, 86400),
       maxOutputBytes: int(env.MAX_OUTPUT_BYTES, 20000, 1000, 1000000),
       maxConcurrent: int(env.MAX_CONCURRENT_RUNS, 3, 1, 50),
