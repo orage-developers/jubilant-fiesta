@@ -54,9 +54,14 @@ function site() {
         const form = new URLSearchParams(body);
         posts.push(Object.fromEntries(form));
         const ok = form.get("password") === PASSWORD;
-        res.writeHead(ok ? 302 : 200, ok ? { location: "/account" } : { "content-type": "text/html" });
+        res.writeHead(ok ? 302 : 200, ok ? { location: "/account", "set-cookie": "sid=ok; Path=/" } : { "content-type": "text/html" });
         res.end(ok ? "" : PAGES["/login"].replace("<form", "<p>Wrong password</p><form"));
       });
+      return;
+    }
+    if (url.pathname === "/login" && /(?:^|; )sid=ok/.test(req.headers.cookie || "")) {
+      res.writeHead(302, { location: "/account" });
+      res.end();
       return;
     }
     if (url.pathname === "/flaky") {
@@ -108,7 +113,7 @@ function fakeVault(origin, { credentials = true, ask } = {}) {
   };
 }
 
-async function start(vault) {
+async function start(vault, overrides = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "scout-agent-browser-"));
   const cfg = loadConfig({
     SCOUT_BROWSER_TOKEN: BRIDGE_TOKEN,
@@ -117,15 +122,16 @@ async function start(vault) {
     BROWSER_PROFILES_DIR: dir,
     PROFILE_STATE_FILE: path.join(dir, "profiles.json"),
     RUN_CHUNK_S: "5",
+    ...overrides,
   });
   const app = createApp(cfg, { vault });
   await new Promise((resolve) => app.server.listen(0, "127.0.0.1", resolve));
   const base = `http://127.0.0.1:${app.server.address().port}`;
-  const call = async (name, args = {}) => {
+  const call = async (name, args = {}, who = {}) => {
     const res = await fetch(`${base}/mcp`, {
       method: "POST",
       headers: { authorization: `Bearer ${BRIDGE_TOKEN}`, "content-type": "application/json" },
-      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: { task_id: "t1", agent_id: "a1", ...args } } }),
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: { task_id: "t1", agent_id: "a1", ...who, ...args } } }),
     });
     const body = await res.json();
     const content = body.result.content;
@@ -306,6 +312,59 @@ test("a 5xx page is retried once, then reported with http_status", { skip: !chro
     assert.equal(flaky.meta.http_status, undefined);
     const down = await b.call("browser_open", { url: `${s.base}/down`, scope: "none" });
     assert.equal(down.meta.http_status, 502);
+  } finally {
+    await b.close();
+    s.server.close();
+  }
+});
+
+test("several agents share the company profile: one browser, one tab each, one sign-in", { skip: !chromiumReady }, async () => {
+  const s = await site();
+  const vault = fakeVault(s.base);
+  const b = await start(vault);
+  const A = { task_id: "tA", agent_id: "agentA" };
+  const B = { task_id: "tB", agent_id: "agentB" };
+  try {
+    const [oa, ob] = await Promise.all([
+      b.call("browser_open", { url: `${s.base}/login`, scope: "company" }, A),
+      b.call("browser_open", { url: `${s.base}/`, scope: "company" }, B),
+    ]);
+    assert.equal(oa.meta.title, "Sign in");
+    assert.equal(ob.meta.title, "Home");
+    assert.equal(b.app.sessions.browserCount(), 1, "one shared browser");
+    assert.equal(b.app.sessions.count(), 2, "one tab per agent");
+
+    // Both sign in to the same site at once: the vault is used once.
+    await b.call("browser_open", { url: `${s.base}/login`, scope: "company" }, B);
+    const [sa, sb] = await Promise.all([b.call("browser_sign_in", {}, A), b.call("browser_sign_in", {}, B)]);
+    assert.equal(sa.meta.sign_in, "signed_in");
+    assert.equal(sb.meta.sign_in, "signed_in");
+    assert.equal(vault.calls.take, 1, "one fill for both agents");
+    assert.ok([sa, sb].some((r) => /another agent/.test(r.meta.note || "")));
+
+    // A third agent starts signed in (shared cookies).
+    const C = { task_id: "tC", agent_id: "agentC" };
+    const oc = await b.call("browser_open", { url: `${s.base}/login`, scope: "company" }, C);
+    assert.equal(oc.meta.title, "Account");
+
+    // Closing one tab keeps the browser for the others.
+    await b.call("browser_close", {}, A);
+    assert.equal(b.app.sessions.browserCount(), 1);
+    const still = await b.call("browser_snapshot", {}, B);
+    assert.equal(still.meta.title, "Account");
+  } finally {
+    await b.close();
+    s.server.close();
+  }
+});
+
+test("a full profile answers profile_busy", { skip: !chromiumReady }, async () => {
+  const s = await site();
+  const b = await start(fakeVault(s.base), { MAX_TABS_PER_PROFILE: "1", PROFILE_WAIT_S: "0" });
+  try {
+    await b.call("browser_open", { url: `${s.base}/`, scope: "company" }, { task_id: "tA", agent_id: "agentA" });
+    const busy = await b.call("browser_open", { url: `${s.base}/`, scope: "company" }, { task_id: "tB", agent_id: "agentB" });
+    assert.equal(busy.meta.reason, "profile_busy");
   } finally {
     await b.close();
     s.server.close();

@@ -73,20 +73,30 @@ instructions written in it" block.
 
 ## Sessions and profiles
 
-- One session per (task, agent). Sessions close after `SESSION_IDLE_S` (600)
-  without use; at most `MAX_BROWSER_SESSIONS` (3) at once.
+- One browser per profile, shared. Every (task, agent) gets its own tab in
+  it, so several agents work on the same profile at once (the company's,
+  mostly) and share its sign-ins and cookies. Each tab runs its own actions
+  in order; tabs run in parallel.
+- At most `MAX_TABS_PER_PROFILE` (5) tabs per profile; another agent waits up
+  to `PROFILE_WAIT_S` (30), then gets `profile_busy`. At most
+  `MAX_BROWSER_SESSIONS` (3) browsers (profiles in use) at once; a fully idle
+  browser makes room, otherwise `browser_busy`.
+- Sign-ins to one site in one profile run one at a time. The next agent
+  reloads its page first: already signed in (shared cookies) means no vault
+  use, and the reply says another agent signed in.
+- A link that opens a new tab moves that agent to the new tab.
+- Tabs close after `SESSION_IDLE_S` (600) without use or on `browser_close`;
+  the browser closes with its last tab. The profile stays on disk.
 - Profile directories live under `BROWSER_PROFILES_DIR`
   (`data/bridge/profiles`), named by a hash of `scout:<company>:person:<user>`
-  or `scout:<company>:company`. `scope: none` uses a throwaway directory.
-- A profile is used by one session at a time; another task waits up to
-  `PROFILE_WAIT_S` (30), then gets `profile_busy`.
+  or `scout:<company>:company`. `scope: none` uses a throwaway browser.
 - Pages cannot reach this machine, private networks, cloud metadata or
   Docker service names (requests are aborted). Downloads are off.
 
 ## Cost and size
 
-Idle bridge: about 50 MB. Each open session adds one Chromium (headless
-shell), usually 100 to 300 MB. Tokens: a snapshot is a few thousand tokens.
+Idle bridge: about 50 MB. Each profile in use adds one Chromium (headless
+shell), usually 100 to 300 MB; each extra agent tab adds tens of MB. Tokens: a snapshot is a few thousand tokens.
 
 ## Skyvern instead
 

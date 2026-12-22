@@ -56,7 +56,9 @@ function loadConfig(env = process.env) {
       locale: env.BROWSER_LOCALE || "en-US",
       idleS: int(env.SESSION_IDLE_S, 600, 60, 7200),
       profileWaitS: int(env.PROFILE_WAIT_S, 30, 0, 600),
+      // Browsers (one per profile in use) and tabs (one per agent) per browser.
       maxSessions: int(env.MAX_BROWSER_SESSIONS, 3, 1, 20),
+      maxTabsPerProfile: int(env.MAX_TABS_PER_PROFILE, 5, 1, 20),
       snapshotMaxChars: int(env.SNAPSHOT_MAX_CHARS, 12000, 2000, 60000),
       navigationTimeoutMs: int(env.NAVIGATION_TIMEOUT_MS, 30000, 5000, 120000),
     },

@@ -82,6 +82,7 @@ function createApp(cfg, deps = {}) {
         attempts: attempts.counts(),
         grants: grants.size(),
         sessions: sessions ? sessions.count() : 0,
+        browsers: sessions ? sessions.browserCount() : 0,
         tools: toolNames,
       });
       return;

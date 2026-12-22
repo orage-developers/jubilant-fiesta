@@ -2,13 +2,20 @@
 
 // Browser sessions the agents drive themselves (BROWSER_ENGINE=agent).
 //
-// One session per (task, agent): a headless Chromium on a persistent profile
-// directory, so sign-ins stay between tasks. Profiles follow profiles.js:
-// one per person in a company, one per company, or a throwaway one. A
-// profile directory is used by one session at a time (Chromium locks it);
-// another task waits up to PROFILE_WAIT_S, then gets `profile_busy`.
+// One browser per profile, shared: a headless Chromium on a persistent
+// profile directory, so sign-ins stay between tasks. Profiles follow
+// profiles.js: one per person in a company, one per company, or a throwaway
+// one. Every (task, agent) gets its own tab in the profile's browser, so
+// several agents work at once on the same profile (the company's, mostly)
+// and share its sign-ins. At most MAX_TABS_PER_PROFILE tabs per profile
+// (more wait up to PROFILE_WAIT_S, then `profile_busy`) and at most
+// MAX_BROWSER_SESSIONS browsers (`browser_busy`).
 //
-// Idle sessions close after SESSION_IDLE_S; closing keeps the profile.
+// Sign-ins to one site on one profile run one at a time: the next agent
+// finds the profile already signed in and skips the vault.
+//
+// Idle tabs close after SESSION_IDLE_S; a browser closes with its last tab;
+// closing keeps the profile.
 
 const crypto = require("node:crypto");
 const fs = require("node:fs");
@@ -36,8 +43,8 @@ class BrowserSessions {
     this.cfg = cfg;
     this.opts = cfg.agentBrowser;
     this.chromium = chromium || require("playwright-core").chromium;
-    this.byKey = new Map(); // `${taskId}|${agentId}` -> session
-    this.byProfile = new Map(); // profile name -> session key
+    this.byKey = new Map(); // `${taskId}|${agentId}` -> session (one tab)
+    this.browsers = new Map(); // profile name (or temp id) -> shared browser
   }
 
   key(taskId, agentId) {
@@ -54,13 +61,17 @@ class BrowserSessions {
     return this.byKey.size;
   }
 
+  browserCount() {
+    return this.browsers.size;
+  }
+
   profileDir(name) {
     if (!name) return path.join(this.opts.profilesDir, "tmp", randomId("p", 8));
     const hash = crypto.createHash("sha256").update(name).digest("hex").slice(0, 32);
     return path.join(this.opts.profilesDir, hash);
   }
 
-  /** The session of this task, opened on `profile` (closing another one first). */
+  /** The session (tab) of this task, in the browser of `profile`. */
   async open({ taskId, agentId, profile, scope }) {
     const key = this.key(taskId, agentId);
     const current = this.byKey.get(key);
@@ -70,26 +81,16 @@ class BrowserSessions {
     }
     if (current) await this.close(current);
 
-    if (profile) {
-      const deadline = Date.now() + this.opts.profileWaitS * 1000;
-      while (this.byProfile.has(profile)) {
-        const holder = this.byKey.get(this.byProfile.get(profile));
-        if (!holder || holder.closed) {
-          this.byProfile.delete(profile);
-          break;
-        }
-        if (Date.now() > deadline) throw Object.assign(new Error("profile_busy"), { code: "profile_busy" });
-        await sleep(500);
-      }
+    const browserKey = profile || randomId("tmp", 8);
+    const deadline = Date.now() + this.opts.profileWaitS * 1000;
+    for (;;) {
+      const existing = this.browsers.get(browserKey);
+      if (!existing || existing.sessions.size + existing.pending < this.opts.maxTabsPerProfile) break;
+      if (Date.now() > deadline) throw Object.assign(new Error("profile_busy"), { code: "profile_busy" });
+      await sleep(500);
     }
-    if (this.byKey.size >= this.opts.maxSessions) {
-      const idlest = [...this.byKey.values()].sort((a, b) => a.usedAt - b.usedAt)[0];
-      if (idlest && Date.now() - idlest.usedAt > 30000) await this.close(idlest);
-      else throw Object.assign(new Error("browser_busy"), { code: "browser_busy" });
-    }
-
-    const dir = this.profileDir(profile);
-    fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+    const browser = await this.browserFor(browserKey, profile);
+    browser.pending += 1;
     const session = {
       id: randomId("bs", 10),
       key,
@@ -97,35 +98,96 @@ class BrowserSessions {
       agentId,
       profile,
       scope,
-      dir,
-      temporary: !profile,
-      context: null,
+      browser,
       page: null,
-      owner: null,
+      pages: new Set(),
       usedAt: Date.now(),
       closed: false,
       queue: Promise.resolve(),
       signIn: null,
     };
-    this.byKey.set(key, session);
-    if (profile) this.byProfile.set(profile, key);
     try {
-      session.context = await this.chromium.launchPersistentContext(dir, {
-        headless: true,
-        executablePath: this.opts.executablePath || undefined,
-        viewport: { width: 1280, height: 900 },
-        locale: this.opts.locale,
-        acceptDownloads: false,
-        args: ["--disable-dev-shm-usage", "--no-first-run", "--no-default-browser-check"],
-      });
+      await browser.ready;
+      const blank = browser.context.pages().find((page) => !browser.claimed.has(page));
+      session.page = blank || (await browser.context.newPage());
     } catch (e) {
-      this.forget(session);
+      browser.pending -= 1;
+      if (browser.sessions.size === 0 && browser.pending === 0) await this.closeBrowser(browser);
       throw e;
     }
-    session.context.setDefaultTimeout(15000);
-    session.context.setDefaultNavigationTimeout(this.opts.navigationTimeoutMs);
+    browser.pending -= 1;
+    this.track(session, session.page);
+    browser.sessions.add(session);
+    this.byKey.set(key, session);
+    log("info", "browser session opened", { session: session.id, scope, tabs: browser.sessions.size });
+    return session;
+  }
+
+  /** A tab of the session; a link that opens a new tab moves the agent there. */
+  track(session, page) {
+    session.browser.claimed.add(page);
+    session.pages.add(page);
+    page.on("popup", (popup) => {
+      if (session.closed) return popup.close().catch(() => {});
+      this.track(session, popup);
+      session.page = popup;
+    });
+    page.on("close", () => {
+      session.pages.delete(page);
+      session.browser.claimed.delete(page);
+      if (session.page === page) session.page = [...session.pages].pop() || session.page;
+    });
+  }
+
+  /** The shared browser of a profile, launching it once. */
+  async browserFor(browserKey, profile) {
+    let browser = this.browsers.get(browserKey);
+    if (browser && !browser.closed) return browser;
+    if (this.browsers.size >= this.opts.maxSessions) {
+      const idle = [...this.browsers.values()]
+        .filter((b) => b.pending === 0 && [...b.sessions].every((s) => Date.now() - s.usedAt > 30000 && !s.signIn))
+        .sort((a, b) => a.usedAt() - b.usedAt())[0];
+      if (!idle) throw Object.assign(new Error("browser_busy"), { code: "browser_busy" });
+      await this.closeBrowser(idle);
+    }
+    const dir = this.profileDir(profile);
+    fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+    browser = {
+      key: browserKey,
+      dir,
+      temporary: !profile,
+      context: null,
+      sessions: new Set(),
+      claimed: new WeakSet(),
+      pending: 0,
+      closed: false,
+      signInLocks: new Map(),
+      usedAt() {
+        return Math.max(0, ...[...this.sessions].map((s) => s.usedAt));
+      },
+    };
+    this.browsers.set(browserKey, browser);
+    browser.ready = this.launch(browser).catch((e) => {
+      this.browsers.delete(browserKey);
+      browser.closed = true;
+      throw e;
+    });
+    return browser;
+  }
+
+  async launch(browser) {
+    browser.context = await this.chromium.launchPersistentContext(browser.dir, {
+      headless: true,
+      executablePath: this.opts.executablePath || undefined,
+      viewport: { width: 1280, height: 900 },
+      locale: this.opts.locale,
+      acceptDownloads: false,
+      args: ["--disable-dev-shm-usage", "--no-first-run", "--no-default-browser-check"],
+    });
+    browser.context.setDefaultTimeout(15000);
+    browser.context.setDefaultNavigationTimeout(this.opts.navigationTimeoutMs);
     if (!this.cfg.security.allowInsecureUrls) {
-      await session.context.route("**/*", (route) => {
+      await browser.context.route("**/*", (route) => {
         let host = "";
         try {
           host = new URL(route.request().url()).hostname;
@@ -137,16 +199,9 @@ class BrowserSessions {
         return blockedHost(host) ? route.abort("blockedbyclient") : route.continue();
       });
     }
-    // A link that opens a new tab: the agent goes on in the new tab.
-    session.context.on("page", (page) => {
-      session.page = page;
-    });
-    session.page = session.context.pages()[0] || (await session.context.newPage());
-    log("info", "browser session opened", { session: session.id, scope });
-    return session;
   }
 
-  /** Runs `fn` alone on the session (actions never overlap). */
+  /** Runs `fn` alone on the session (its actions never overlap). */
   run(session, fn) {
     const next = session.queue.then(() => fn());
     session.queue = next.catch(() => {});
@@ -154,22 +209,53 @@ class BrowserSessions {
     return next;
   }
 
-  forget(session) {
-    session.closed = true;
-    if (this.byKey.get(session.key) === session) this.byKey.delete(session.key);
-    if (session.profile && this.byProfile.get(session.profile) === session.key) this.byProfile.delete(session.profile);
+  /**
+   * Runs `fn(waited)` alone among the sign-ins to `origin` in this profile's
+   * browser. `waited` is true when another tab signed in to that site first.
+   */
+  async signInLock(session, origin, fn) {
+    const locks = session.browser.signInLocks;
+    const before = locks.get(origin);
+    let release;
+    const mine = new Promise((resolve) => { release = resolve; });
+    const chain = (before || Promise.resolve()).then(() => mine);
+    locks.set(origin, chain);
+    try {
+      if (before) await before;
+      return await fn(Boolean(before));
+    } finally {
+      release();
+      if (locks.get(origin) === chain) locks.delete(origin);
+    }
   }
 
   async close(session) {
     if (!session || session.closed) return;
-    this.forget(session);
-    try {
-      if (session.context) await session.context.close();
-    } catch (e) {
-      log("warn", "could not close a browser session", { session: session.id, error: e.message });
+    session.closed = true;
+    if (this.byKey.get(session.key) === session) this.byKey.delete(session.key);
+    const browser = session.browser;
+    browser.sessions.delete(session);
+    for (const page of [...session.pages]) await page.close().catch(() => {});
+    log("info", "browser session closed", { session: session.id, tabs: browser.sessions.size });
+    if (browser.sessions.size === 0 && browser.pending === 0) await this.closeBrowser(browser);
+  }
+
+  async closeBrowser(browser) {
+    if (browser.closed) return;
+    browser.closed = true;
+    if (this.browsers.get(browser.key) === browser) this.browsers.delete(browser.key);
+    for (const session of [...browser.sessions]) {
+      session.closed = true;
+      if (this.byKey.get(session.key) === session) this.byKey.delete(session.key);
     }
-    if (session.temporary) fs.rmSync(session.dir, { recursive: true, force: true });
-    log("info", "browser session closed", { session: session.id });
+    browser.sessions.clear();
+    try {
+      await browser.ready;
+      if (browser.context) await browser.context.close();
+    } catch (e) {
+      log("warn", "could not close a browser", { error: e.message });
+    }
+    if (browser.temporary) fs.rmSync(browser.dir, { recursive: true, force: true });
   }
 
   async sweep() {
@@ -180,7 +266,7 @@ class BrowserSessions {
   }
 
   async closeAll() {
-    for (const session of [...this.byKey.values()]) await this.close(session);
+    for (const browser of [...this.browsers.values()]) await this.closeBrowser(browser);
   }
 }
 

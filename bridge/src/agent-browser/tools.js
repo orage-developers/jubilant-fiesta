@@ -11,7 +11,7 @@ const { checkUrl } = require("../urls");
 const { profileName } = require("../profiles");
 const { log, sleep } = require("../util");
 const { scoutSnapshot, scoutExtract } = require("./page-snapshot");
-const { SignIn } = require("./sign-in");
+const { SignIn, PASSWORD } = require("./sign-in");
 
 const IDENTITY = {
   task_id: { type: "string", description: "The Scout task id you are working on." },
@@ -246,8 +246,18 @@ class AgentBrowserTools {
   async signInTool(session, a) {
     if (!session.signIn) {
       const state = { waiting: false, result: null };
+      const origin = (() => { try { return new URL(session.page.url()).origin; } catch { return "null"; } })();
       state.promise = this.sessions
-        .run(session, () => this.signIn.run(session, { credential: a.credential }, () => { state.waiting = true; }))
+        .run(session, () => this.sessions.signInLock(session, origin, async (waited) => {
+          // Another agent signed in to this site in the same profile meanwhile:
+          // the cookies are shared, so look again before using the vault.
+          if (waited && origin !== "null") {
+            await session.page.reload({ waitUntil: "domcontentloaded" }).catch(() => {});
+            await this.settle(session.page);
+            if ((await session.page.locator(PASSWORD).count()) === 0) return { status: "signed_in", reason: null, shared: true };
+          }
+          return this.signIn.run(session, { credential: a.credential }, () => { state.waiting = true; });
+        }))
         .then((result) => { state.result = result; })
         .catch((e) => { state.result = { status: "failed", reason: e.code || "sign_in_failed" }; });
       session.signIn = state;
@@ -268,6 +278,7 @@ class AgentBrowserTools {
     const meta = { sign_in: result.status };
     if (result.reason) meta.reason = result.reason;
     if (result.connected) meta.credential_event = "CONNECTED";
+    if (result.shared) meta.note = "Already signed in: another agent signed in to this site in the same profile.";
     if (result.credentials) meta.credentials = result.credentials;
     if (result.status === "needs_credential") {
       meta.message = "No saved login for this site. Tell the person they can add it in Scout (Apps > Saved logins).";
