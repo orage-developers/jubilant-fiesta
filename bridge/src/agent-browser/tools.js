@@ -155,9 +155,17 @@ class AgentBrowserTools {
     const name = profileName(this.cfg.profiles.prefix, scope, owner);
     const session = await this.sessions.open({ ...who, profile: name, scope });
     return this.sessions.run(session, async () => {
-      await session.page.goto(checked.url, { waitUntil: "domcontentloaded" });
+      let res = await session.page.goto(checked.url, { waitUntil: "domcontentloaded" });
+      // Sites answer 5xx now and then (GitHub's "Unicorn!" page): retry once.
+      if (res && res.status() >= 500) {
+        await session.page.waitForTimeout(3000);
+        res = await session.page.goto(checked.url, { waitUntil: "domcontentloaded" });
+      }
       await this.settle(session.page);
-      return this.snapshotReply(session);
+      const status = res ? res.status() : null;
+      return this.snapshotReply(session, status && status >= 400
+        ? { http_status: status, note: "The site answered with an error page. Try again in a few minutes, or tell the person." }
+        : {});
     });
   }
 

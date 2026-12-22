@@ -59,6 +59,17 @@ function site() {
       });
       return;
     }
+    if (url.pathname === "/flaky") {
+      site.flaky = (site.flaky || 0) + 1;
+      res.writeHead(site.flaky === 1 ? 503 : 200, { "content-type": "text/html" });
+      res.end(site.flaky === 1 ? "<html><body>Unicorn!</body></html>" : "<html><head><title>Back</title></head><body><h1>Up again</h1></body></html>");
+      return;
+    }
+    if (url.pathname === "/down") {
+      res.writeHead(502, { "content-type": "text/html" });
+      res.end("<html><body>Bad gateway</body></html>");
+      return;
+    }
     if (url.pathname === "/account") {
       res.writeHead(200, { "content-type": "text/html" });
       res.end("<html><head><title>Account</title></head><body><h1>Your account</h1><p>Signed in.</p></body></html>");
@@ -280,6 +291,21 @@ test("a wrong password is reported as failed with the page", { skip: !chromiumRe
     assert.equal(signed.meta.reason, "still_on_sign_in_page");
     assert.match(signed.page, /Wrong password/);
     assert.deepEqual(vault.calls.outcome, ["failed"]);
+  } finally {
+    await b.close();
+    s.server.close();
+  }
+});
+
+test("a 5xx page is retried once, then reported with http_status", { skip: !chromiumReady }, async () => {
+  const s = await site();
+  const b = await start(fakeVault(s.base));
+  try {
+    const flaky = await b.call("browser_open", { url: `${s.base}/flaky`, scope: "none" });
+    assert.equal(flaky.meta.title, "Back");
+    assert.equal(flaky.meta.http_status, undefined);
+    const down = await b.call("browser_open", { url: `${s.base}/down`, scope: "none" });
+    assert.equal(down.meta.http_status, 502);
   } finally {
     await b.close();
     s.server.close();
