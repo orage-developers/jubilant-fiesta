@@ -380,3 +380,48 @@ test("LLM proxy is absent without a relay", async () => {
     await app.close();
   }
 });
+
+test("no saved login: the person is asked in Scout, connects, and the sign-in continues", async () => {
+  let saved = false;
+  let answer;
+  const answered = new Promise((resolve) => { answer = resolve; });
+  const asked = [];
+  const vault = fakeVault();
+  const baseResolve = vault.resolve;
+  vault.resolve = async (args) => {
+    const out = await baseResolve(args);
+    return saved ? out : { ...out, credentials: [] };
+  };
+  vault.requestCredential = async (args) => { asked.push(args); return { ok: true, questionId: "q1" }; };
+  vault.waitCredential = async () => { await answered; return "connected"; };
+  const app = await start(config({ RUN_CHUNK_S: "1" }), { vault });
+  try {
+    const first = await tool(app.base, "browser_login", { task_id: "task1", agent_id: "agent1", url: "https://example.com/login" });
+    assert.equal(first.status, "waiting_for_user");
+    assert.equal(asked[0].origin, "https://example.com");
+    assert.equal(asked[0].site, "example.com");
+    saved = true;
+    answer();
+    const done = await tool(app.base, "browser_status", { task_id: "task1", agent_id: "agent1", attempt_id: first.attempt_id });
+    assert.equal(done.status, "logged_in");
+    assert.equal(done.credential_event, "CONNECTED");
+    assert.equal(vault.taken.length, 1);
+  } finally {
+    await app.close();
+  }
+});
+
+test("no saved login: Not now ends with needs_credential", async () => {
+  const vault = fakeVault({ credentials: [] });
+  vault.requestCredential = async () => ({ ok: true, questionId: "q1" });
+  vault.waitCredential = async () => "declined";
+  const app = await start(config(), { vault });
+  try {
+    const reply = await tool(app.base, "browser_login", { task_id: "t", agent_id: "a", url: "https://example.com" });
+    assert.equal(reply.status, "needs_credential");
+    assert.equal(reply.reason, "person_declined");
+    assert.equal(reply.credential_event, undefined);
+  } finally {
+    await app.close();
+  }
+});

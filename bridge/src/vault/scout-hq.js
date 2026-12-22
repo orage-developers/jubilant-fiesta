@@ -34,7 +34,7 @@ class ScoutHqVault {
           "x-scout-client": `scout-browser/${this.cfg.version}`,
         },
         body: JSON.stringify(body),
-        signal: AbortSignal.timeout(15000),
+        signal: AbortSignal.timeout(30000),
       });
     } catch {
       return { status: 503, data: { code: "hq_unreachable" } };
@@ -99,6 +99,32 @@ class ScoutHqVault {
       password: String(data.password || ""),
       totp: data.totp && data.totp.secret ? data.totp : null,
     };
+  }
+
+  /** Asks the person in Scout for a login for `origin` (a Connect card). */
+  async requestCredential({ taskId, agentId, origin, url, site }) {
+    const { status, data } = await this.call("/browser/vault/request", { taskId, agentId, origin, url, site });
+    if (status !== 201 || !data || !ID.test(String(data.questionId || ""))) return { ok: false };
+    return { ok: true, questionId: String(data.questionId) };
+  }
+
+  /** Waits for the card: "connected", "declined" or "timeout". */
+  async waitCredential({ taskId, agentId, questionId, isCanceled = () => false }) {
+    // HQ ends the question itself (10 minutes); this is only a backstop.
+    const deadline = Date.now() + 15 * 60 * 1000;
+    for (;;) {
+      if (isCanceled() || Date.now() > deadline) return "timeout";
+      const { status, data } = await this.call("/browser/vault/request/wait", { taskId, agentId, questionId, wait: 20 });
+      if (status === 503) {
+        await new Promise((resolve) => setTimeout(resolve, 3000));
+        continue;
+      }
+      if (status !== 200 || !data) return "timeout";
+      if (data.status === "pending") continue;
+      if (data.status !== "answered") return "timeout";
+      const answers = Array.isArray(data.answers) ? data.answers.map(String) : [];
+      return answers.includes("Not now") ? "declined" : "connected";
+    }
   }
 
   async outcome({ credentialId, taskId, agentId, status, reason }) {

@@ -21,8 +21,9 @@ const MESSAGES = {
   logged_in: "Signed in. The browser profile keeps the session for the next browser_task.",
   completed: "The browser task finished.",
   running: "Still working. Call browser_status with this attempt_id to wait again.",
+  waiting_for_user: "The person was asked in Scout to connect their login for this site. Wait: call browser_status with this attempt_id. The sign-in continues by itself once they connect.",
   queued: "Waiting for the browser (another run uses this profile).",
-  needs_credential: "No saved login for this site. Ask the person to save one in Scout (Profile > Credential vault), then call again.",
+  needs_credential: "No saved login for this site, and the person did not connect one. Tell them they can add it in Scout (Apps > Saved logins), then call again.",
   choose_credential: "Several saved logins match this site. Call again with `credential` set to one of the labels.",
   canceled: "Canceled.",
   failed: "The browser run failed.",
@@ -139,6 +140,9 @@ class Attempts {
       message: MESSAGES[attempt.status] || "",
     };
     if (attempt.reason) out.reason = attempt.reason;
+    // The person connected a login from the chat card: a signal for the
+    // agent only, never shown in the chat.
+    if (attempt.connected) out.credential_event = "CONNECTED";
     if (attempt.choices) out.credentials = attempt.choices;
     if (attempt.output !== null) out.output = attempt.output;
     if (attempt.outputTruncated) out.output_truncated = true;
@@ -198,7 +202,12 @@ class Attempts {
 
     let credential = null;
     if (attempt.kind === "login") {
-      credential = this.pickCredential(attempt, resolved.credentials || []);
+      let credentials = resolved.credentials || [];
+      if (!credentials.some((row) => row.type === "password") && typeof this.vault.requestCredential === "function") {
+        credentials = await this.askPerson(attempt, credentials);
+        if (DONE.has(attempt.status)) return undefined;
+      }
+      credential = this.pickCredential(attempt, credentials);
       if (!credential) return undefined;
     }
 
@@ -225,6 +234,52 @@ class Attempts {
       this.slots.release();
     }
     return undefined;
+  }
+
+  /**
+   * No saved login: asks the person in Scout (a card with a Connect button
+   * under the agent's message), waits for the answer and resolves again. The
+   * card answers CONNECTED once the login is saved; "Not now", a timeout or a
+   * missing HQ route end with needs_credential.
+   */
+  async askPerson(attempt, credentials) {
+    const asked = await this.vault.requestCredential({
+      taskId: attempt.taskId,
+      agentId: attempt.agentId,
+      origin: attempt.origin,
+      url: attempt.url,
+      site: attempt.site || new URL(attempt.origin).hostname,
+    });
+    if (!asked.ok) return credentials;
+    attempt.status = "waiting_for_user";
+    attempt.questionId = asked.questionId;
+    const answer = await this.vault.waitCredential({
+      taskId: attempt.taskId,
+      agentId: attempt.agentId,
+      questionId: asked.questionId,
+      isCanceled: () => attempt.canceled,
+    });
+    if (attempt.canceled) {
+      this.finish(attempt, "canceled");
+      return [];
+    }
+    attempt.status = "queued";
+    if (answer !== "connected") {
+      this.finish(attempt, "needs_credential", answer === "declined" ? "person_declined" : "no_answer");
+      return [];
+    }
+    attempt.connected = true;
+    const again = await this.vault.resolve({
+      taskId: attempt.taskId,
+      agentId: attempt.agentId,
+      origin: attempt.origin,
+      scope: attempt.scope,
+    });
+    if (!again.ok) {
+      this.finish(attempt, "failed", again.reason || "vault_unavailable");
+      return [];
+    }
+    return again.credentials || [];
   }
 
   pickCredential(attempt, credentials) {

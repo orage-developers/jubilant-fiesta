@@ -30,7 +30,10 @@ const TOOLS = [
     name: "browser_login",
     description:
       "Sign in to a website that has no app connection, with a login the person saved in Scout. " +
-      "You never see the password. On success the profile keeps the session, so call browser_task afterwards.",
+      "You never see the password. On success the profile keeps the session, so call browser_task afterwards. " +
+      "If no login is saved, Scout asks the person with a Connect button and the attempt answers `waiting_for_user`: " +
+      "do not ask for the password in chat, call browser_status. When they connect, the reply carries " +
+      "`credential_event: CONNECTED` and the sign-in continues by itself.",
     inputSchema: {
       type: "object",
       properties: {
@@ -65,7 +68,7 @@ const TOOLS = [
   },
   {
     name: "browser_status",
-    description: "Wait for a browser_login or browser_task attempt that answered `running` or `queued`.",
+    description: "Wait for a browser_login or browser_task attempt that answered `running`, `queued` or `waiting_for_user`.",
     inputSchema: {
       type: "object",
       properties: { ...IDENTITY, attempt_id: { type: "string" } },
