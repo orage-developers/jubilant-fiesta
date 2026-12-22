@@ -1,0 +1,48 @@
+# HIDDEN / NOT ENABLED. Live view of browser runs (web streaming).
+#
+# Prepared for a later release; nothing in Scout uses it yet. Do not add it
+# to a normal start. To try it on a test machine:
+#
+#   docker compose -f docker-compose.yml -f compose.streaming.yml up -d
+#
+# What it adds:
+#   - skyvern-ui (the embed page at /embed/browser-sessions/<id>)
+#   - Skyvern API and UI on 127.0.0.1 only (put a TLS proxy in front for remote use)
+#   - BROWSER_STREAMING=1 on the bridge, which enables POST /v1/live/embed-token
+#
+# Read docs/STREAMING.md first.
+
+services:
+  skyvern:
+    environment:
+      SKYVERN_APP_URL: ${STREAMING_APP_URL:-http://localhost:8080}
+    ports:
+      - "127.0.0.1:${STREAMING_API_PORT:-8000}:8000"
+
+  skyvern-ui:
+    image: public.ecr.aws/skyvern/skyvern-ui:${SKYVERN_TAG:-latest}
+    container_name: scout-browser-skyvern-ui
+    restart: unless-stopped
+    environment:
+      VITE_BROWSER_STREAMING_MODE: cdp
+      VITE_API_BASE_URL: ${STREAMING_PUBLIC_API_URL:-http://localhost:8000/api/v1}
+      VITE_WSS_BASE_URL: ${STREAMING_PUBLIC_WSS_URL:-ws://localhost:8000/api/v1}
+      VITE_ARTIFACT_API_BASE_URL: ${STREAMING_PUBLIC_ARTIFACT_URL:-http://localhost:9090}
+    volumes:
+      - ./data/skyvern/artifacts:/data/artifacts
+      - ./data/skyvern/videos:/data/videos
+      - ./data/skyvern/har:/data/har
+      - ./data/skyvern/config:/app/.skyvern
+    ports:
+      - "127.0.0.1:${STREAMING_UI_PORT:-8080}:8080"
+    depends_on:
+      skyvern:
+        condition: service_healthy
+    networks:
+      - internal
+
+  bridge:
+    environment:
+      BROWSER_STREAMING: "1"
+      STREAMING_PARENT_ORIGINS: ${STREAMING_PARENT_ORIGINS:-}
+      STREAMING_PERMISSION: ${STREAMING_PERMISSION:-view}

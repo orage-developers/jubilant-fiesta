@@ -1,0 +1,15 @@
+# Secrets and local settings
+.env
+.env.*
+!.env.example
+skyvern.env
+!skyvern.env.example
+examples/dev-vault.json
+
+# Runtime data (Skyvern database, browser profiles, artifacts, bridge state)
+data/
+
+# Tooling
+node_modules/
+*.log
+.DS_Store

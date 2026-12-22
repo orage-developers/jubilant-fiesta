@@ -1,0 +1,118 @@
+# Scout browser: a self-hosted Skyvern plus the Scout bridge.
+#
+#   postgres  Skyvern's database (internal only)
+#   skyvern   Skyvern API and its Chromium (internal only, no published port)
+#   bridge    scout-browser: MCP for agents, Scout vault, profiles
+#             published on 127.0.0.1:${BRIDGE_PORT} and on the
+#             "scout-browser" network as http://scout-browser:8790
+#
+# Agent stacks and the Scout connector join the external network
+# "${SCOUT_BROWSER_NETWORK}" to reach the bridge. Nothing here is reachable
+# from outside the machine.
+#
+# Setup: README.md. Live view (streaming) is prepared in
+# compose.streaming.yml and is NOT part of this file.
+
+name: scout-browser
+
+services:
+  postgres:
+    image: postgres:14-alpine
+    container_name: scout-browser-postgres
+    restart: unless-stopped
+    volumes:
+      - ./data/postgres:/var/lib/postgresql/data
+    environment:
+      PGDATA: /var/lib/postgresql/data/pgdata
+      POSTGRES_USER: skyvern
+      POSTGRES_PASSWORD: ${SKYVERN_DB_PASSWORD:?set SKYVERN_DB_PASSWORD in .env}
+      POSTGRES_DB: skyvern
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U skyvern"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    networks:
+      - internal
+
+  skyvern:
+    # Pin a tested tag in .env (SKYVERN_TAG). "latest" moves.
+    image: public.ecr.aws/skyvern/skyvern:${SKYVERN_TAG:-latest}
+    container_name: scout-browser-skyvern
+    restart: unless-stopped
+    # LLM provider keys and model (see skyvern.env.example).
+    env_file:
+      - skyvern.env
+    environment:
+      DATABASE_STRING: postgresql+psycopg://skyvern:${SKYVERN_DB_PASSWORD}@postgres:5432/skyvern
+      BROWSER_TYPE: chromium-headful
+      BROWSER_STREAMING_MODE: cdp
+      DOWNLOAD_PATH: /data/downloads
+      BROWSER_SESSION_BASE_PATH: /data/browser_sessions
+      ENABLE_CODE_BLOCK: "false"
+      # Every credential lives in Scout. Skyvern's default vault is the
+      # bridge, which accepts only Scout grants, so no password can be
+      # stored inside Skyvern (not even from its own UI).
+      CREDENTIAL_VAULT_TYPE: custom
+      CUSTOM_CREDENTIAL_API_BASE_URL: http://bridge:8790/vault/items
+      CUSTOM_CREDENTIAL_API_TOKEN: ${SKYVERN_VAULT_TOKEN:?set SKYVERN_VAULT_TOKEN in .env}
+      ENABLE_LOCAL_CREDENTIAL_VAULT: "false"
+    volumes:
+      - ./data/skyvern/artifacts:/data/artifacts
+      - ./data/skyvern/videos:/data/videos
+      - ./data/skyvern/har:/data/har
+      - ./data/skyvern/log:/data/log
+      - ./data/skyvern/downloads:/data/downloads
+      # Browser profiles and sessions: the sign-ins that Scout keeps.
+      - ./data/skyvern/browser_sessions:/data/browser_sessions
+      # Skyvern writes its API key here on the first start; the bridge reads it.
+      - ./data/skyvern/config:/app/.skyvern
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/v1/heartbeat', timeout=5)"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+      start_period: 180s
+    shm_size: 1gb
+    networks:
+      - internal
+
+  bridge:
+    build:
+      context: ./bridge
+    image: scout-browser-bridge:local
+    container_name: scout-browser-bridge
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      SKYVERN_URL: http://skyvern:8000
+      SKYVERN_CREDENTIALS_FILE: /skyvern-config/credentials.toml
+      PROFILE_STATE_FILE: /data/profiles.json
+      # Streaming stays off in this file. See compose.streaming.yml.
+      BROWSER_STREAMING: "0"
+    volumes:
+      - ./data/bridge:/data
+      - ./data/skyvern/config:/skyvern-config:ro
+      # Development vault only (VAULT_PROVIDER=dev-file):
+      # - ./examples/dev-vault.json:/run/dev-vault.json:ro
+    ports:
+      - "127.0.0.1:${BRIDGE_PORT:-8790}:8790"
+    depends_on:
+      skyvern:
+        condition: service_healthy
+    networks:
+      internal: {}
+      scout-browser:
+        aliases:
+          - scout-browser
+
+networks:
+  internal: {}
+  # Shared with agent stacks and the connector. Created by this project with
+  # a fixed name; other compose projects declare it `external: true`.
+  scout-browser:
+    name: ${SCOUT_BROWSER_NETWORK:-scout-browser}

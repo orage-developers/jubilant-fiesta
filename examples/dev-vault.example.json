@@ -1,0 +1,17 @@
+{
+  "_warning": "Development only. Plain-text passwords. Never put real accounts here. Copy to examples/dev-vault.json (git-ignored).",
+  "owner": {
+    "userId": "dev-user",
+    "companyId": "dev-company"
+  },
+  "credentials": [
+    {
+      "id": "demo-login",
+      "label": "demo@example.com",
+      "origin": "https://the-internet.herokuapp.com",
+      "username": "tomsmith",
+      "password": "SuperSecretPassword!",
+      "totp": null
+    }
+  ]
+}
